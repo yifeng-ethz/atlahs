@@ -1,0 +1,7 @@
+{
+  "request_count": 2,
+  "mean_ttft_s": 5.5924785,
+  "mean_ttot_s": 16.479345167,
+  "max_ttft_s": 5.5924785,
+  "max_ttot_s": 16.479345167
+}

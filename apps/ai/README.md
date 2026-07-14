@@ -18,6 +18,15 @@ By default, `run_vllm.sh` skips five worker iterations and profiles five iterati
 
 The launcher uses `torchrun` for both single-node and multi-node jobs so every vLLM worker has explicit `RANK`, `LOCAL_RANK`, and `NODE_RANK` values. Each worker writes a versioned sidecar to `traces/rank-map/`, and the GOAL generator consolidates those files into `rank_mapping.json`. DCP and EP ranks are left `null` until vLLM exposes them through a stable profiling interface.
 
+### Closed-loop scheduler simulation
+
+`closed_loop/` contains an experimental no-hardware vLLM executor. It keeps
+the V1 scheduler active but replaces every model execution with a synchronous
+ATLAHS/HTSim command. The first preset replays a 64-server, 512-GPU WideEP
+forward pass using the ns-TM3 switch model and RoCEv2/DCQCN. See
+`closed_loop/README.md` for the command contract, slowdown checks, TTFT/TTOT
+metrics, and example runner.
+
 ## Workload Annotation Guide
 
 This section explains how to annotate your AI training application for ATLAHS trace collection.
