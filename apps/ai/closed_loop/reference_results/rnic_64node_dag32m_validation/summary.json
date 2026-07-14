@@ -1,0 +1,94 @@
+{
+  "schema": "rnic-64node-dag32m-validation-v1",
+  "htsim_commit": "5974bb1",
+  "seed": 1,
+  "comparison_eligibility": {
+    "eligible": false,
+    "status": "exploratory-non-comparable",
+    "reasons": [
+      "transport-completion-endpoints-are-not-normalized",
+      "dcqcn-revision-predates-explicit-per-egress-buffer-cli"
+    ]
+  },
+  "workload": {
+    "kind": "recursive-doubling-allreduce-dag",
+    "nodes": 64,
+    "phases": 6,
+    "directed_transfers": 384,
+    "bytes_per_transfer": 33554432
+  },
+  "network": {
+    "topology": "8-leaf-x-8-spine-nonoversubscribed-clos",
+    "link_bps": 400000000000,
+    "diameter_us": 4.0,
+    "max_wire_packet_bytes": 4160,
+    "data_header_bytes": 64,
+    "data_payload_bytes": 4096,
+    "shared_buffer_bytes": 67108864
+  },
+  "dcqcn": {
+    "completion_point": "sender-receives-final-ack",
+    "executable_sha256": "a88a105c804e6e7c8ac570e0a7c56c42e6fd1f5723c209ceba3fa1e177b2b663",
+    "jct_ps": 18043634632,
+    "jct_ms": 18.043634632,
+    "wall_time_s": 11.987816958,
+    "ecn_kmin_bytes": 65536,
+    "ecn_kmax_bytes": 655360,
+    "ecn_pmax_ppm": 250000,
+    "pfc_low_bytes": 520000,
+    "pfc_high_bytes": 720000,
+    "minimum_rate_bps": 100000000,
+    "silent_rto_us": 50000
+  },
+  "rnic_cn": {
+    "completion_point": "receiver-final-data-delivery",
+    "executable_sha256": "0e42e4bbb48223bb30483013e78d15c4b7a504d9074bbeee6d721c522d42162b",
+    "jct_ps": 4714684800,
+    "jct_ms": 4.7146848,
+    "wall_time_s": 16.338723458,
+    "control_deadline_ps": 10000000,
+    "margin_ppm": 900000,
+    "control_wire_bytes": 64,
+    "ring_window_ps": 4096000,
+    "ring_tick_ps": 16000,
+    "ring_capacity_bytes": 1048576,
+    "maximum_repair_retries": 8,
+    "late_packets": 0,
+    "gap_nacks": 0,
+    "retransmissions": 0,
+    "physical_quiescence": true
+  },
+  "raw_completion_time_ratio_dcqcn_over_rnic": 3.8271136666442684,
+  "artifact_sha256": {
+    "topology": "69b2fc9c8183ff054149fee985217d37b69140e116dcfd28983fe3809624eb98",
+    "goal_text": "e4cf1d5aad899daac10f3a4bae09423874bffbf96ce94ed779048ac0b99cfeab",
+    "goal_binary": "ac640deda5e71ac6f41f97601f06619cfc4134664e2ea05589492bd93c59d979",
+    "dcqcn_completion_csv": "2acce06a3a1be6e2584034438cfd48e8924ae5cf3da59def229290886f4fce24",
+    "rnic_cn_completion_csv": "b1bfcd9038971253770ed2fa391de5f363d7c1d03fbba8b798c4046b8b6a9c2c",
+    "dcqcn_log": "90750239af59ed9ac8317797bdf17f631f68f1f0510f1268edd50bcbeb012906",
+    "rnic_cn_log": "0960b23b036877917d72eca73e721359ea9330c4b84b0a405c09059e7c4c469c"
+  },
+  "commands": {
+    "dcqcn": [
+      "htsim_dcqcn_atlahs", "-goal", "workload.bin", "-topology", "clos_64_400g.topo",
+      "-completion_csv", "dcqcn.csv", "-goal_rank_mapping", "gpu-rank", "-seed", "1",
+      "-link_bps", "400000000000", "-max_wire_packet_bytes", "4160",
+      "-data_header_bytes", "64", "-shared_buffer_bytes", "67108864",
+      "-ecn_kmin_bytes", "65536", "-ecn_kmax_bytes", "655360",
+      "-ecn_pmax_ppm", "250000", "-pfc_low_bytes", "520000",
+      "-pfc_high_bytes", "720000", "-silent_rto_us", "50000",
+      "-dcqcn_min_rate_bps", "100000000"
+    ],
+    "rnic_cn": [
+      "htsim_rnic", "-goal", "workload.bin", "-completion_csv", "rnic-cn.csv",
+      "-goal_rank_mapping", "gpu-rank", "-nodes", "64", "-linkspeed_bps", "400000000000",
+      "-rnic_profile", "rnic-cn", "-rnic_max_wire_bytes", "4160",
+      "-rnic_data_header_bytes", "64", "-topo", "clos_64_400g.topo",
+      "-rnic_cn_prbs_seed", "1", "-rnic_cn_control_deadline_ps", "10000000",
+      "-rnic_cn_margin_ppm", "900000", "-rnic_cn_control_wire_bytes", "64",
+      "-rnic_cn_ring_window_ps", "4096000", "-rnic_cn_ring_tick_ps", "16000",
+      "-rnic_cn_ring_capacity_bytes", "1048576", "-rnic_cn_max_repair_retries", "8",
+      "-rnic_cn_ns_tm3_buffer_bytes", "67108864"
+    ]
+  }
+}

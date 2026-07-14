@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import os
 import shlex
 import subprocess
@@ -138,11 +139,6 @@ class BlockingSimulatorBridge:
                 f"simulator iteration {iteration} exited with "
                 f"{completed.returncode}; see {log_path}"
             )
-        if wall_time_s < self.min_wall_time_s:
-            raise SimulatorStepError(
-                f"simulator iteration {iteration} returned in {wall_time_s:.6f}s, "
-                f"below the {self.min_wall_time_s:.6f}s sanity threshold"
-            )
         if not result_path.is_file():
             raise SimulatorStepError(
                 f"simulator iteration {iteration} did not write {result_path}"
@@ -156,14 +152,41 @@ class BlockingSimulatorBridge:
         if payload.get("iteration") != iteration:
             raise SimulatorStepError("simulator result iteration does not match")
         simulated_time_us = float(payload.get("simulated_time_us", -1.0))
-        if simulated_time_us <= 0:
-            raise SimulatorStepError("simulated_time_us must be positive")
+        no_fabric_work = payload.get("no_fabric_work") is True
+        completion = payload.get("completion_validation")
+        flow_count = payload.get("flow_count")
+        valid_empty_step = (
+            no_fabric_work
+            and simulated_time_us == 0
+            and isinstance(flow_count, int)
+            and not isinstance(flow_count, bool)
+            and flow_count == 0
+            and isinstance(completion, dict)
+            and completion.get("status") == "not-run-no-fabric-work"
+        )
+        if (
+            not math.isfinite(simulated_time_us)
+            or simulated_time_us < 0
+            or (simulated_time_us == 0 and not valid_empty_step)
+        ):
+            raise SimulatorStepError(
+                "simulated_time_us must be positive unless an exact empty fabric "
+                "flow set is explicitly validated"
+            )
+        if not valid_empty_step and wall_time_s < self.min_wall_time_s:
+            raise SimulatorStepError(
+                f"simulator iteration {iteration} returned in {wall_time_s:.6f}s, "
+                f"below the {self.min_wall_time_s:.6f}s sanity threshold"
+            )
 
         record = {
             "iteration": iteration,
             "wall_time_s": wall_time_s,
             "simulated_time_us": simulated_time_us,
-            "slowdown_vs_simulated": wall_time_s / (simulated_time_us / 1e6),
+            "slowdown_vs_simulated": (
+                wall_time_s / (simulated_time_us / 1e6) if simulated_time_us > 0 else ""
+            ),
+            "no_fabric_work": valid_empty_step,
             "scheduled_tokens": int(step.get("total_num_scheduled_tokens", 0)),
             "request_count": len(step.get("requests", [])),
             "result_path": str(result_path),
