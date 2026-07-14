@@ -11,6 +11,8 @@ from typing import Dict, List, Tuple, Optional
 from collections import defaultdict
 from queue import Queue
 
+from generator_modules.profile_intervals import apply_cuda_profiler_intervals
+
 #### Postprocessing nsys files
 def get_nsys_events(dir_path):
     comm_info = {}
@@ -340,6 +342,14 @@ def get_nsys_events(dir_path):
                         assert gpuId in profile_interval, f'[ERROR] gpuId {gpuId} not in profile_interval'
                         profile_interval[gpuId]["end_raw"] = ts_end
                         profile_interval[gpuId]["end"] = ts_end + profile_end_slack_ns
+
+            apply_cuda_profiler_intervals(
+                cursor,
+                profile_interval,
+                pid_to_gpuId,
+                profile_start_slack_ns,
+                profile_end_slack_ns,
+            )
 
             cursor.execute('SELECT text, start, end FROM NVTX_EVENTS ORDER BY start')  ## row[0]: text, row[1]: ts_start, row[2]: ts_end
             nvtx_events_results = cursor.fetchall()

@@ -1,9 +1,14 @@
-import os
-import sys
 import argparse
+import json
+import os
+import socket
+from pathlib import Path
+
 from vllm import LLM, SamplingParams
 
 DEFAULT_LLM_DIR = "/capstor/scratch/cscs/sshen/workspace/spcl-atlahs/apps/ai/llm-models"
+RANK_MAPPING_SCHEMA_VERSION = 1
+
 
 def parse_args():
     parser = argparse.ArgumentParser(description="VLLM Multi-Node Inference Script")
@@ -23,13 +28,13 @@ def parse_args():
         "--tensor-parallel-size",
         type=int,
         default=4,
-        help="Number of GPUs per node for tensor parallelism"
+        help="Total number of tensor-parallel workers"
     )
     parser.add_argument(
         "--pipeline-parallel-size",
         type=int,
         default=1,
-        help="Number of nodes for pipeline parallelism"
+        help="Number of pipeline-parallel stages"
     )
     parser.add_argument(
         "--gpu-memory-utilization",
@@ -111,8 +116,32 @@ def parse_args():
         default=None,
         help="File containing prompts (one per line)"
     )
-    
+    parser.add_argument(
+        "--profile",
+        action="store_true",
+        help="Capture the generation window with vLLM's CUDA profiler"
+    )
+    parser.add_argument(
+        "--profile-delay-iterations",
+        type=int,
+        default=0,
+        help="Worker iterations to skip after profiling is requested"
+    )
+    parser.add_argument(
+        "--profile-max-iterations",
+        type=int,
+        default=0,
+        help="Maximum worker iterations to profile (0 captures until stop)"
+    )
+    parser.add_argument(
+        "--rank-map-dir",
+        type=str,
+        default=os.environ.get("ATLAHS_RANK_MAP_DIR"),
+        help="Directory for per-worker rank mapping JSON files"
+    )
+
     return parser.parse_args()
+
 
 def load_prompts(prompt_file=None):
     """Load prompts from file or use defaults"""
@@ -135,6 +164,82 @@ def load_prompts(prompt_file=None):
     
     return prompts
 
+
+def _environment_int(name: str, default: int) -> int:
+    value = os.environ.get(name)
+    return int(value) if value is not None else default
+
+
+def build_rank_mapping(args) -> dict:
+    global_rank = _environment_int("RANK", 0)
+    local_rank = _environment_int("LOCAL_RANK", 0)
+    node_rank = _environment_int("NODE_RANK", 0)
+    world_size = _environment_int("WORLD_SIZE", 1)
+    model_parallel_size = (
+        args.tensor_parallel_size * args.pipeline_parallel_size
+    )
+
+    if world_size % model_parallel_size == 0:
+        data_parallel_size = world_size // model_parallel_size
+        dp_rank = global_rank // model_parallel_size
+        pp_rank = (
+            global_rank // args.tensor_parallel_size
+        ) % args.pipeline_parallel_size
+        tp_rank = global_rank % args.tensor_parallel_size
+    else:
+        data_parallel_size = None
+        dp_rank = None
+        pp_rank = None
+        tp_rank = None
+
+    return {
+        "schema_version": RANK_MAPPING_SCHEMA_VERSION,
+        "profile_session": os.environ.get(
+            "ATLAHS_PROFILE_SESSION",
+            os.environ.get("SLURM_JOB_ID", "local"),
+        ),
+        "hostname": socket.gethostname(),
+        "pid": os.getpid(),
+        "global_rank": global_rank,
+        "local_rank": local_rank,
+        "node_rank": node_rank,
+        "world_size": world_size,
+        "dp_rank": dp_rank,
+        "pp_rank": pp_rank,
+        "tp_rank": tp_rank,
+        "dcp_rank": None,
+        "ep_rank": None,
+        "parallel_sizes": {
+            "data": data_parallel_size,
+            "pipeline": args.pipeline_parallel_size,
+            "tensor": args.tensor_parallel_size,
+        },
+        "device": {
+            "local_index": local_rank,
+            "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"),
+        },
+        "distributed_executor_backend": args.distributed_executor_backend,
+        "profile_enabled": args.profile,
+    }
+
+
+def write_rank_mapping(args) -> None:
+    if args.rank_map_dir is None:
+        return
+
+    mapping = build_rank_mapping(args)
+    output_dir = Path(args.rank_map_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    filename = (
+        f"rank_{mapping['global_rank']}_pid_{mapping['pid']}.json"
+    )
+    output_path = output_dir / filename
+    temporary_path = output_path.with_suffix(".json.tmp")
+    with temporary_path.open("w") as output_file:
+        json.dump(mapping, output_file, indent=2, sort_keys=True)
+        output_file.write("\n")
+    os.replace(temporary_path, output_path)
+
 def run_vllm() -> None:
     args = parse_args()
     
@@ -144,18 +249,14 @@ def run_vllm() -> None:
     # Get download directory
     download_dir = args.download_dir or os.environ.get("LLM_MODEL_DIR", DEFAULT_LLM_DIR)
     
-    # Calculate total tensor parallel size across all nodes
-    total_tensor_parallel_size = args.tensor_parallel_size * args.pipeline_parallel_size
-    
     # Load prompts
     prompts = load_prompts(args.prompt_file)
-    
-    print(f"[INFO] Multi-Node VLLM Inference Configuration:")
+
+    print("[INFO] Multi-Node VLLM Inference Configuration:")
     print(f"[INFO] Model: {args.model}")
     print(f"[INFO] Tokenizer: {tokenizer_name}")
-    print(f"[INFO] Tensor Parallel Size (per node): {args.tensor_parallel_size}")
-    print(f"[INFO] Pipeline Parallel Size (nodes): {args.pipeline_parallel_size}")
-    print(f"[INFO] Total Tensor Parallel Size: {total_tensor_parallel_size}")
+    print(f"[INFO] Tensor Parallel Size: {args.tensor_parallel_size}")
+    print(f"[INFO] Pipeline Parallel Size: {args.pipeline_parallel_size}")
     print(f"[INFO] GPU Memory Utilization: {args.gpu_memory_utilization}")
     print(f"[INFO] Max Model Length: {args.max_model_len}")
     print(f"[INFO] Distributed Backend: {args.distributed_executor_backend}")
@@ -164,8 +265,17 @@ def run_vllm() -> None:
         print(f"[INFO] Quantization: {args.quantization}")
     print(f"[INFO] Download Directory: {download_dir}")
     
-    # Initialize LLM with multi-node configuration
+    profiler_config = None
+    if args.profile:
+        profiler_config = {
+            "profiler": "cuda",
+            "delay_iterations": args.profile_delay_iterations,
+            "max_iterations": args.profile_max_iterations,
+        }
 
+    write_rank_mapping(args)
+
+    # Initialize LLM with multi-node configuration
     llm = LLM(
         model=args.model,
         tokenizer=tokenizer_name,
@@ -180,10 +290,11 @@ def run_vllm() -> None:
         quantization=args.quantization,
         max_num_batched_tokens=args.max_num_batched_tokens,
         max_num_seqs=args.max_num_seqs,
+        profiler_config=profiler_config,
         seed=42,
     )
 
-    print(f"[INFO] Model loaded successfully!")
+    print("[INFO] Model loaded successfully!")
     print(f"[INFO] Starting inference with {len(prompts)} prompts...")
 
     sampling_params = SamplingParams(
@@ -192,14 +303,24 @@ def run_vllm() -> None:
         max_tokens=args.max_tokens
     )
 
-    # Generate responses
-    for i, out in enumerate(llm.generate(prompts, sampling_params)):
+    if args.profile:
+        print("[INFO] Starting vLLM CUDA profiler")
+        llm.start_profile()
+
+    try:
+        outputs = llm.generate(prompts, sampling_params)
+    finally:
+        if args.profile:
+            llm.stop_profile()
+            print("[INFO] Stopped vLLM CUDA profiler")
+
+    for i, out in enumerate(outputs):
         print(f"\n[RESPONSE {i+1}]")
         print(f"Prompt: {prompts[i]}")
         print(f"Response: {out.outputs[0].text}")
         print("-" * 80)
 
-    print(f"[INFO] Inference completed successfully!")
+    print("[INFO] Inference completed successfully!")
 
 
 if __name__ == "__main__":

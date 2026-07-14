@@ -22,28 +22,19 @@ MASTER_ADDR=$(scontrol show hostnames "$SLURM_JOB_NODELIST" | head -n 1)
 MASTER_PORT=$(expr 10000 + $(echo -n $SLURM_JOBID | tail -c 4))
 
 
-# If the number of nodes is more than 1, use torch.distributed.run
-# If the number of nodes is 1, use python3
-if [ ${NNODES} -gt 1 ]; then
-       LAUNCHER=" \
-              torchrun \
-                     --nproc_per_node ${GPUS_PER_NODE} \
-                     --nnodes ${NNODES} \
-                     --node_rank \${NODE_RANK} \
-                     --master_addr ${MASTER_ADDR} \
-                     --master_port ${MASTER_PORT} \
-                     --rdzv_backend=c10d \
-                     --rdzv_endpoint=${MASTER_ADDR}:${MASTER_PORT} \
-       "
-       DISTRIBUTED_EXECUTOR_BACKEND="external_launcher"
-else
-       LAUNCHER="python3"
-       DISTRIBUTED_EXECUTOR_BACKEND="mp"
-fi
+LAUNCHER=" \
+       torchrun \
+              --nproc_per_node ${GPUS_PER_NODE} \
+              --nnodes ${NNODES} \
+              --node_rank \${NODE_RANK} \
+              --master_addr ${MASTER_ADDR} \
+              --master_port ${MASTER_PORT} \
+              --rdzv_backend=c10d \
+              --rdzv_endpoint=${MASTER_ADDR}:${MASTER_PORT} \
+"
+DISTRIBUTED_EXECUTOR_BACKEND="external_launcher"
 
-
-PPL=1
-# TP should be equal to the total number of GPUs / GPUS_PER_NODE
+# TP is the total number of GPUs across all nodes.
 TP=$(expr ${NNODES} \* ${GPUS_PER_NODE})
 
 SCRIPT_ARGS="\
@@ -51,6 +42,9 @@ SCRIPT_ARGS="\
        --tensor-parallel-size ${TP} \
        --max-model-len 4096 \
        --gpu-memory-utilization 0.8 \
+       --profile \
+       --profile-delay-iterations 5 \
+       --profile-max-iterations 5 \
        "
 
 INFERENCE_CMD="\
@@ -69,6 +63,9 @@ NSYS="\
        nsys profile \
        --trace='nvtx,cuda' \
        --trace-fork-before-exec=true \
+       --cuda-graph-trace=node \
+       --capture-range=cudaProfilerApi \
+       --capture-range-end=repeat \
        --cuda-memory-usage=false \
        --force-overwrite true \
        --cuda-um-cpu-page-faults=false \
@@ -86,16 +83,17 @@ HF_TOKEN="ADD YOUR HF TOKEN HERE"
 
 RUN="${INSTALL_VLLM_CMD}${NSYS}${INFERENCE_CMD}"
 
-export VLLM_FLASH_ATTN_VERSION=2
+export VLLM_NVTX_SCOPES_FOR_PROFILING=1
 
 # nsys profile --trace='cuda,nvtx' --cuda-memory-usage=false --cuda-um-cpu-page-faults=false --cuda-um-gpu-page-faults=false -s none --output='traces/nsys_reports_%h_%p.nsys-rep' python3 vllm_inference.py
 # export LD_PRELOAD=/users/sshen/workspace/nccl_goal_generator/third_party/nccl_nvtx/nccl/build/lib/libnccl.so
-srun --export=ALL,LLM_MODEL_DIR,VLLM_FLASH_ATTN_VERSION --mpi=pmi2 --environment=vllm2 bash -c "
+srun --export=ALL,LLM_MODEL_DIR,VLLM_NVTX_SCOPES_FOR_PROFILING --mpi=pmi2 --environment=vllm2 bash -c "
 export PYTHONPATH=${VLLM_DIR}:$PYTHONPATH
 export NODE_RANK=\${SLURM_NODEID}
 export HF_TOKEN=${HF_TOKEN}
 export HF_HUB_ENABLE_HF_TRANSFER=1
 export VLLM_CACHE_ROOT=${VLLM_DIR}/vllm-cache
+export ATLAHS_RANK_MAP_DIR=${TRACE_DIR}/rank-map
 export LD_PRELOAD=/users/sshen/workspace/nccl_goal_generator/third_party/nccl_nvtx/nccl/build/lib/libnccl.so
 echo ${RUN}
 ${RUN} 2>&1

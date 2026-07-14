@@ -2,19 +2,29 @@
 
 This directory contains a collection of AI applications.
 
-We provide Dockerfiles (`dockerfiles/`) that can be used to build the Docker image that contains the dependencies for the AI applications. The Dockerfile `Dockerfile.common` is a base image that supports both DLRM, Megatron, and MMaDA. The Dockerfile `Dockerfile.vllm` is a base image that supports vLLM (v0.8.6).
+We provide Dockerfiles (`dockerfiles/`) that can be used to build the Docker image that contains the dependencies for the AI applications. The Dockerfile `Dockerfile.common` is a base image that supports both DLRM, Megatron, and MMaDA. The vLLM application submodule is pinned to v0.25.1. The existing `Dockerfile.vllm` environment predates that upgrade and still needs to be refreshed and validated against the new version.
 
 In addition, as a reference, we also provide scripts (`scripts/`) that can be used to run and trace each of the applications. Note that the scripts specifically target the Alps supercomputer, and may need to be adapted to other systems.
 
-Before running the scripts, make sure to apply the patches to the source code of the applications to incorporate the necessary instrumentation code. The patches are provided in the `patches/` directory. Technically, GOAL files can still be successfully generated even without the patches, but collected traces may include sections of code that are not as relevant to the network-intensive and performance-critical parts of the applications.
+Before running the scripts, apply the patches in `patches/` to applications that do not provide a profiling lifecycle. Current vLLM does not require an ATLAHS source patch: `scripts/vllm_inference.py` uses vLLM's worker-side CUDA profiler and `scripts/run_vllm.sh` configures Nsight Systems to capture its CUDA profiler range. The old `vllm_atlahs_trace.patch` is retained only as a reference for the v0.8.6 integration.
+
+### vLLM profiling
+
+The current vLLM workload enables the CUDA profiler through `profiler_config` and calls `LLM.start_profile()` and `LLM.stop_profile()` around generation. Nsight Systems uses `--capture-range=cudaProfilerApi`, so the capture lifecycle propagates to the vLLM worker processes without patching `LLM.generate()`.
+
+The trace parser uses `cudaProfilerStart` and `cudaProfilerStop` runtime events as the vLLM worker profiling boundaries. Legacy ATLAHS NVTX markers take precedence when present, and traces without either boundary format continue to fall back to their NCCL kernel timestamp range.
+
+By default, `run_vllm.sh` skips five worker iterations and profiles five iterations. These values can be changed with `--profile-delay-iterations` and `--profile-max-iterations` in `vllm_inference.py`.
+
+The launcher uses `torchrun` for both single-node and multi-node jobs so every vLLM worker has explicit `RANK`, `LOCAL_RANK`, and `NODE_RANK` values. Each worker writes a versioned sidecar to `traces/rank-map/`, and the GOAL generator consolidates those files into `rank_mapping.json`. DCP and EP ranks are left `null` until vLLM exposes them through a stable profiling interface.
 
 ## Workload Annotation Guide
 
 This section explains how to annotate your AI training application for ATLAHS trace collection.
 
-### Required Annotations
+### Manual annotations for other applications
 
-ATLAHS needs two NVTX markers to define the profiling window:
+Applications without a profiler lifecycle can use two NVTX markers to define the profiling window:
 
 ```python
 import torch

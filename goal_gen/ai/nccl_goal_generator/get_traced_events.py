@@ -14,6 +14,7 @@ from tqdm import tqdm
 
 from generator_modules.nsys_events import get_nsys_events, merge_stream_if_no_overlap
 from generator_modules.manipulate_events import merge_nsys_events, check_events_pair, get_events_parallel_group
+from generator_modules.rank_mapping import load_rank_mapping
 
 from generator_modules.apply_config import apply_user_config
 from generator_modules.data_dependency_modules.events_dependency import get_events_dependency
@@ -70,6 +71,7 @@ def main():
 
     Comm_Init_Events, NCCL_Events, CUPTI_Kernel_Results, Comm_Info, \
         HostName_To_GoalRank, profile_interval = get_nsys_events(Dir_Path)  ## nccl_events, cupti_kernel_results, comm_info, HostName_To_GoalRank
+    rank_mapping = load_rank_mapping(Dir_Path)
     
     if args.merge_non_overlap:
         NCCL_Events, CUPTI_Kernel_Results = merge_stream_if_no_overlap(NCCL_Events, CUPTI_Kernel_Results)
@@ -80,7 +82,8 @@ def main():
         "cupti_kernel_results": CUPTI_Kernel_Results,
         "nccl_events": NCCL_Events,
         "comm_init_events": Comm_Init_Events,
-        "profile_interval": profile_interval
+        "profile_interval": profile_interval,
+        "rank_mapping": rank_mapping,
     }
 
     if not args.no_intermediate_output:
@@ -88,6 +91,12 @@ def main():
         with open(out_json_path, 'w') as json_file:
             json.dump(intermediate_output, json_file, indent=4)
         print('Nsys_Events has been exported to nsys_events_intermediate_output.json')
+
+        rank_mapping_path = os.path.join(output_dir, 'rank_mapping.json')
+        with open(rank_mapping_path, 'w') as json_file:
+            json.dump(rank_mapping, json_file, indent=4)
+            json_file.write("\n")
+        print('Rank mapping has been exported to rank_mapping.json')
     # exit(0)
     Merged_Events = merge_nsys_events(NCCL_Events, CUPTI_Kernel_Results, Comm_Info)
 
