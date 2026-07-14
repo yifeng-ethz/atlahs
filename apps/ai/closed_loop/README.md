@@ -9,7 +9,7 @@ vLLM schedule()
   → write scheduler-step.json
   → generate WideEP GOAL
   → txt2bin
-  → HTSim ns-TM3 + selected transport (blocking)
+  → HTSim ns-TM3 + RoCEv2/DCQCN (blocking)
   → validate simulator-result.json
   → synthetic ModelRunnerOutput
   → vLLM scheduler.update_from_output()
@@ -33,7 +33,7 @@ The first preset is DeepSeek-V3-style WideEP on 64 servers with 8 GPUs each:
 - hidden size 7168 and top-k 9;
 - node-limited routing to 2.5 remote nodes per token on average;
 - 400 Gbit/s, two-tier leaf–spine topology;
-- HTSim's ns-TM3 switch model with either RoCEv2/DCQCN or RNIC-CN.
+- HTSim's ns-TM3 switch model with RoCEv2/DCQCN.
 
 The topology is `presets/leaf_spine_512_400g.topo`. The small vLLM example
 forces at least one logical token per simulated GPU, so it exercises the full
@@ -43,39 +43,19 @@ is recorded in every `simulator-result.json` and can be changed with
 
 ## Run
 
-Build ATLAHS `txt2bin` and the GOAL-capable HTSim binary for the selected
-backend (`htsim_dcqcn_atlahs` or `htsim_rnic`) first. From the ATLAHS
-repository root, with vLLM installed in the active environment:
+Build ATLAHS `txt2bin` and a GOAL-capable HTSim `htsim_dcqcn_atlahs` binary
+first. From the ATLAHS repository root, with vLLM installed in the active
+environment:
 
 ```bash
 python -m apps.ai.closed_loop.run_vllm_example \
   --output-dir results/closed-loop-wideep \
-  --backend dcqcn \
   --htsim-bin /path/to/htsim_dcqcn_atlahs \
   --txt2bin /path/to/txt2bin \
   --requests 2 \
   --prompt-tokens 8 \
   --output-tokens 3
 ```
-
-Use the same scheduler and workload with the RNIC collective-network profile:
-
-```bash
-python -m apps.ai.closed_loop.run_vllm_example \
-  --output-dir results/closed-loop-wideep-rnic-cn \
-  --backend rnic-cn \
-  --htsim-bin /path/to/htsim_rnic \
-  --txt2bin /path/to/txt2bin \
-  --requests 2 \
-  --prompt-tokens 8 \
-  --output-tokens 3
-```
-
-Both backends are normalized to a 4096-byte maximum wire packet, 64-byte data
-header, 400 Gbit/s endpoint link, and 32 MiB ns-TM3 shared buffer. RNIC-CN's
-native defaults differ, so the runner passes these values explicitly. Add
-`--state-trace` when transport-state diagnostics are needed; it is disabled by
-default because trace I/O can materially alter closed-loop wall time.
 
 For a quick wiring test, pass `--layers 1`. Performance measurements must use
 the 61-layer default: a one-layer smoke test is intentionally much faster and
@@ -92,9 +72,8 @@ python -m apps.ai.closed_loop.plot_metrics \
 ## Output and slowdown checks
 
 Each `iteration-NNNNN/` directory includes the vLLM scheduler manifest, exact
-command, generated GOAL text and binary, flow mapping, HTSim completion CSV,
-simulator log, and two validated result records. Passing `--state-trace` also
-adds the backend-specific state CSV. The run root includes:
+command, generated GOAL text and binary, flow mapping, HTSim completion/state
+CSVs, simulator log, and two validated result records. The run root includes:
 
 - `iterations.csv`: bridge wall time, virtual time, and wall/virtual slowdown;
 - `executor-steps.csv`: execution and sampling timing;
