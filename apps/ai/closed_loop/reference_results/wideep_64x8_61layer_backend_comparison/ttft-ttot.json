@@ -1,0 +1,18 @@
+{
+  "request_count": 4,
+  "group_by": "backend",
+  "groups": [
+    {
+      "backend": "DCQCN",
+      "request_count": 2,
+      "mean_ttft_s": 6.615051959,
+      "mean_ttot_s": 19.782232542
+    },
+    {
+      "backend": "RNIC-CN",
+      "request_count": 2,
+      "mean_ttft_s": 148.2227625,
+      "mean_ttot_s": 435.060989375
+    }
+  ]
+}

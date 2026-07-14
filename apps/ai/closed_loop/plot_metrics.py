@@ -31,6 +31,27 @@ def read_metrics(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def aggregate_metrics(
+    rows: list[dict[str, Any]], group_by: str
+) -> list[dict[str, Any]]:
+    """Aggregate request metrics for a comparison plot."""
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        if group_by not in row:
+            raise ValueError(f"metrics row has no {group_by!r} column")
+        grouped.setdefault(str(row[group_by]), []).append(row)
+    return [
+        {
+            "request_id": label,
+            "request_count": len(group_rows),
+            "ttft_s": statistics.fmean(row["ttft_s"] for row in group_rows),
+            "ttot_s": statistics.fmean(row["ttot_s"] for row in group_rows),
+        }
+        for label, group_rows in grouped.items()
+    ]
+
+
 def render_svg(rows: list[dict[str, Any]], output: Path) -> None:
     """Write a grouped TTFT/TTOT bar chart without plotting dependencies."""
 
@@ -55,7 +76,7 @@ def render_svg(rows: list[dict[str, Any]], output: Path) -> None:
         'font-weight="700" fill="#172554">Closed-loop vLLM + HTSim latency</text>',
         '<text x="90" y="61" font-family="sans-serif" font-size="13" '
         'fill="#475569">Wall-clock latency; each scheduler iteration blocks on '
-        "WideEP TM3/DCQCN replay</text>",
+        "WideEP TM3 replay</text>",
     ]
     for tick in range(6):
         value = maximum * tick / 5
@@ -123,16 +144,36 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("metrics", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--group-by",
+        help="aggregate request rows by this CSV column before plotting",
+    )
     args = parser.parse_args()
     rows = read_metrics(args.metrics)
-    render_svg(rows, args.output)
-    summary = {
-        "request_count": len(rows),
-        "mean_ttft_s": statistics.fmean(row["ttft_s"] for row in rows),
-        "mean_ttot_s": statistics.fmean(row["ttot_s"] for row in rows),
-        "max_ttft_s": max(row["ttft_s"] for row in rows),
-        "max_ttot_s": max(row["ttot_s"] for row in rows),
-    }
+    plot_rows = aggregate_metrics(rows, args.group_by) if args.group_by else rows
+    render_svg(plot_rows, args.output)
+    if args.group_by:
+        summary = {
+            "request_count": len(rows),
+            "group_by": args.group_by,
+            "groups": [
+                {
+                    args.group_by: row["request_id"],
+                    "request_count": row["request_count"],
+                    "mean_ttft_s": row["ttft_s"],
+                    "mean_ttot_s": row["ttot_s"],
+                }
+                for row in plot_rows
+            ],
+        }
+    else:
+        summary = {
+            "request_count": len(rows),
+            "mean_ttft_s": statistics.fmean(row["ttft_s"] for row in rows),
+            "mean_ttot_s": statistics.fmean(row["ttot_s"] for row in rows),
+            "max_ttft_s": max(row["ttft_s"] for row in rows),
+            "max_ttot_s": max(row["ttot_s"] for row in rows),
+        }
     args.output.with_suffix(".json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8"
     )

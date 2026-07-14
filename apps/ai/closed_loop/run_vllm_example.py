@@ -21,6 +21,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--htsim-bin", type=Path, required=True)
     parser.add_argument("--txt2bin", type=Path, required=True)
+    parser.add_argument("--backend", choices=("dcqcn", "rnic-cn"), default="dcqcn")
     parser.add_argument(
         "--topology",
         type=Path,
@@ -30,6 +31,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--minimum-tokens-per-rank", type=int, default=1)
     parser.add_argument("--timeout-s", type=float)
     parser.add_argument("--min-wall-time-s", type=float, default=0.01)
+    parser.add_argument("--state-trace", action="store_true")
     return parser.parse_args()
 
 
@@ -46,6 +48,8 @@ def configure_bridge(args: argparse.Namespace) -> None:
         "{result}",
         "--htsim-bin",
         str(args.htsim_bin.resolve()),
+        "--backend",
+        args.backend,
         "--txt2bin",
         str(args.txt2bin.resolve()),
         "--topology",
@@ -55,6 +59,8 @@ def configure_bridge(args: argparse.Namespace) -> None:
         "--minimum-tokens-per-rank",
         str(args.minimum_tokens_per_rank),
     ]
+    if args.state_trace:
+        command.append("--state-trace")
     os.environ["ATLAHS_CLOSED_LOOP_COMMAND"] = shlex.join(command)
     os.environ["ATLAHS_CLOSED_LOOP_OUTPUT_DIR"] = str(args.output_dir.resolve())
     os.environ["ATLAHS_CLOSED_LOOP_MIN_WALL_TIME_S"] = str(args.min_wall_time_s)

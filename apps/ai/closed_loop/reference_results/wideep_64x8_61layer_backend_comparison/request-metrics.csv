@@ -1,0 +1,5 @@
+backend,request_id,prompt_tokens,output_tokens,scheduler_iterations,ttft_s,ttot_s,completed
+DCQCN,request-0,8,3,3,6.615051959,19.782232542,True
+DCQCN,request-1,8,3,3,6.615051959,19.782232542,True
+RNIC-CN,request-0,8,3,3,148.2227625,435.060989375,True
+RNIC-CN,request-1,8,3,3,148.2227625,435.060989375,True
